@@ -114,10 +114,10 @@ pub fn update_hud(
     if session.phase == Phase::Playing {
         session.elapsed += time.delta_secs();
     }
-    let (rounds, capacity) = players
+    let (charge, maximum_charge) = players
         .iter()
         .next()
-        .map(|weapon| (weapon.rounds, weapon.capacity))
+        .map(|weapon| (weapon.total_charge(), u16::from(weapon.capacity) * 3))
         .unwrap_or((0, 0));
     if let Ok(mut text) = hud.single_mut() {
         let status = if session.phase == Phase::PlayerDead {
@@ -126,7 +126,7 @@ pub fn update_hud(
             ""
         };
         **text = format!(
-            "PHASE {}   WAVE {}/{}   SLUGS {rounds}/{capacity}   KILLS {}   POINTS {}   TIME {:02}:{:02}{status}",
+            "PHASE {}   WAVE {}/{}   CHARGE {charge}/{maximum_charge}   KILLS {}   POINTS {}   TIME {:02}:{:02}{status}",
             director.phase_number,
             director.group_number,
             WAVES_PER_PHASE,

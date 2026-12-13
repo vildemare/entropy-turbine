@@ -7,17 +7,13 @@ use bevy::text::{FontSize, FontSource};
 
 use crate::player::{GunslingerWeapon, LocalPlayer};
 use crate::ui::UiFonts;
+use crate::weapon::gunslinger_revolvers::{ChargeLevel, SPEC as REVOLVERS};
 
 const DRUM_CENTER: f32 = 70.0;
 const CHAMBER_SIZE: f32 = 19.0;
 
 fn max_chambers_per_gun() -> usize {
-    usize::from(
-        crate::character::gunslinger()
-            .revolver()
-            .max_capacity
-            .div_ceil(2),
-    )
+    usize::from(REVOLVERS.max_capacity.div_ceil(2))
 }
 
 #[derive(Component)]
@@ -99,6 +95,7 @@ pub fn spawn(commands: &mut Commands, fonts: &UiFonts) {
                             },
                             BackgroundColor(Color::WHITE),
                             BorderColor::all(Color::WHITE),
+                            BoxShadow::default(),
                             if index < 3 {
                                 Visibility::Visible
                             } else {
@@ -139,6 +136,8 @@ pub fn update(
             &ChamberIcon,
             &mut Node,
             &mut BackgroundColor,
+            &mut BorderColor,
+            &mut BoxShadow,
             &mut Visibility,
         ),
         Without<DrumRing>,
@@ -149,25 +148,25 @@ pub fn update(
     };
     for gun in 0..2 {
         let count = weapon.drums[gun].chambers.len();
-        let loaded = weapon.drums[gun]
+        let fully_charged = weapon.drums[gun]
             .chambers
             .iter()
-            .filter(|&&chamber| chamber)
+            .filter(|&&chamber| chamber == ChargeLevel::High)
             .count();
         let target = weapon.drums[gun].spin_steps as f32 * TAU / count as f32;
         if hud.capacity[gun] != count {
             hud.displayed_angle[gun] = target;
             hud.capacity[gun] = count;
         } else {
-            hud.displayed_angle[gun] +=
-                (target - hud.displayed_angle[gun]).clamp(0.0, time.delta_secs() * 17.0);
+            hud.displayed_angle[gun] += (target - hud.displayed_angle[gun])
+                .clamp(-time.delta_secs() * 17.0, time.delta_secs() * 17.0);
         }
-        if loaded == count && hud.loaded[gun] < count {
+        if fully_charged == count && hud.loaded[gun] < count {
             hud.full_flash[gun] = 1.0;
         } else {
             hud.full_flash[gun] = (hud.full_flash[gun] - time.delta_secs() * 2.8).max(0.0);
         }
-        hud.loaded[gun] = loaded;
+        hud.loaded[gun] = fully_charged;
     }
     for (ring, mut node, mut background, mut border) in &mut rings {
         let flash = hud.full_flash[ring.0];
@@ -186,7 +185,9 @@ pub fn update(
             *border = BorderColor::all(Color::srgb(0.68, 0.49, 0.26));
         }
     }
-    for (icon, mut node, mut background, mut visibility) in &mut icons {
+    let charging = weapon.charging_chamber();
+    let pulse = 0.65 + (time.elapsed_secs() * 8.0).sin() * 0.25;
+    for (icon, mut node, mut background, mut border, mut glow, mut visibility) in &mut icons {
         let drum = &weapon.drums[icon.gun];
         if icon.index >= drum.chambers.len() {
             *visibility = Visibility::Hidden;
@@ -199,12 +200,31 @@ pub fn update(
             icon.index as f32 * TAU / count as f32 - hud.displayed_angle[icon.gun] - FRAC_PI_2;
         node.left = px(DRUM_CENTER + orbit * angle.cos() - CHAMBER_SIZE * 0.5);
         node.top = px(DRUM_CENTER + orbit * angle.sin() - CHAMBER_SIZE * 0.5);
-        *background = BackgroundColor(if drum.chambers[icon.index] {
-            let flash = hud.full_flash[icon.gun];
-            Color::srgb(1.0, 1.0 - flash * 0.16, 1.0 - flash * 0.68)
-        } else {
-            Color::BLACK
+        let flash = hud.full_flash[icon.gun];
+        *background = BackgroundColor(match drum.chambers[icon.index] {
+            ChargeLevel::Empty => Color::BLACK,
+            ChargeLevel::Low => Color::srgb(0.88, 0.12, 0.08),
+            ChargeLevel::Medium => Color::srgb(0.95, 0.62, 0.08),
+            ChargeLevel::High => Color::srgb(0.20 + flash * 0.25, 0.58, 1.0),
         });
+        let is_charging = charging == Some((icon.gun, icon.index));
+        node.border = UiRect::all(px(if is_charging { 3 } else { 2 }));
+        *border = BorderColor::all(if is_charging {
+            Color::srgb(0.35 + pulse * 0.35, 0.78 + pulse * 0.18, 1.0)
+        } else {
+            Color::srgb(0.36, 0.34, 0.29)
+        });
+        *glow = if is_charging {
+            BoxShadow::new(
+                Color::srgba(0.18, 0.72, 1.0, 0.34 + pulse * 0.36),
+                px(0),
+                px(0),
+                px(2 + (pulse * 2.0) as i32),
+                px(8 + (pulse * 6.0) as i32),
+            )
+        } else {
+            BoxShadow::default()
+        };
     }
 }
 
@@ -222,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn fired_chamber_turns_black_and_next_chamber_moves_to_top() {
+    fn fired_chamber_turns_black_stays_put_and_shows_charge_target() {
         let mut app = App::new();
         app.insert_resource(Time::<()>::default())
             .add_systems(Startup, |mut commands: Commands| {
@@ -242,10 +262,9 @@ mod tests {
         app.update();
         {
             let mut weapon = app.world_mut().get_mut::<GunslingerWeapon>(player).unwrap();
-            weapon.drums[0].chambers[0] = false;
+            weapon.drums[0].chambers[0] = ChargeLevel::Empty;
             weapon.drums[0].next = 1;
             weapon.drums[0].spin_steps = 1;
-            weapon.rounds -= 1;
         }
         app.world_mut()
             .resource_mut::<Time>()
@@ -264,7 +283,9 @@ mod tests {
                 next = Some(node.top);
             }
         }
-        assert_eq!(empty, Some((Color::BLACK, Color::WHITE)));
+        let (fill, border) = empty.unwrap();
+        assert_eq!(fill, Color::BLACK);
+        assert_ne!(border, Color::srgb(0.36, 0.34, 0.29));
         assert_eq!(next, Some(px(30.5)));
     }
 }

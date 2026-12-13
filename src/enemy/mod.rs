@@ -140,25 +140,26 @@ mod tests {
         assert_eq!(trooper.rifle().round_speed, scout.rifle().round_speed);
         assert_eq!(heavy.rifle().round_speed, scout.rifle().round_speed);
         let gunslinger = crate::character::gunslinger();
+        let revolvers = crate::weapon::gunslinger_revolvers::SPEC;
+        let high_charge_damage = revolvers.damage_per_charge * 3;
         assert_eq!(gunslinger.health(), 1_000);
-        assert_eq!(gunslinger.revolver().projectile_damage, 200);
+        assert_eq!(high_charge_damage, 300);
         assert_eq!(scout.health(), 300);
         assert_eq!(trooper.health(), 600);
         assert_eq!(heavy.health(), 1_500);
         let zap = crate::character::zap_bot();
         assert_eq!(zap.health(), 600);
         assert_eq!(zap.plate(), Some(100));
-        let through =
-            gunslinger.revolver().projectile_damage - zap.plate().expect("the cow wears a plate");
+        let through = high_charge_damage - zap.plate().expect("the cow wears a plate");
         assert!(through > 0, "the plate stays under the current shot");
-        assert_eq!(zap.health().div_ceil(through * 2), 3);
+        assert_eq!(zap.health().div_ceil(through * 2), 2);
         let walker = crate::character::grenadier();
         assert_eq!(walker.health(), 800);
-        let pair_damage = gunslinger.revolver().projectile_damage * 2;
+        let pair_damage = high_charge_damage * 2;
         assert_eq!(walker.health().div_ceil(pair_damage), 2);
         let (shield, down_for) = walker.shield().expect("the walker wears a shield");
         assert_eq!(shield, 1_600);
-        assert_eq!(shield.div_ceil(pair_damage), 4);
+        assert_eq!(shield.div_ceil(pair_damage), 3);
         assert_eq!(down_for, Duration::from_secs(4));
     }
 }

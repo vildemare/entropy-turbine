@@ -57,7 +57,7 @@ far edge, then takes up its lane again. When a cow is trying to drive and has no
 abandons that route, backs up, and replans toward the other side. That backup is still driving: the cow does not stop,
 and a charge that is due keeps rising and fires.
 
-Each cow wears a plate that takes 100 off a hit. The Gunslinger's round is 200, so 100 gets through, and the plate rings when it does. Health is 600, so three paired hits drop the cow.
+Each cow wears a plate that takes 100 off a hit, and the plate rings when it does. A red Gunslinger projectile is fully absorbed, gold puts 100 through, and blue puts 200 through. The cow has 600 health, so two fully blue paired shots drop it; conserving high chamber charge matters.
 
 They have no gun. The prongs stay dark until a player steps inside the jolt's reach, about eight metres. That step
 starts the charge: one rising whine of about a second and a half, and the prongs brighten with it. At the top of the

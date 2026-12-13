@@ -19,6 +19,7 @@ pub fn exported() -> Vec<ExportItem> {
         item("impact", impact()),
         item("enemy_hit", enemy_hit()),
         item("armor_hit", armor_hit()),
+        item("armor_penetrate", armor_penetrate()),
         item("shield_hit", shield_hit()),
         item("player_hurt", player_hurt()),
         item("zap_charge", zap_charge()),
@@ -26,6 +27,7 @@ pub fn exported() -> Vec<ExportItem> {
         item("grenade_lob", grenade_lob()),
         item("grenade_blast", grenade_blast()),
         item("empty_click", empty_click()),
+        item("chamber_charge", chamber_charge()),
         item("cylinder_full", cylinder_full()),
         item("enemy_blast", enemy_blast()),
         item("shield_break", shield_break()),
@@ -330,6 +332,41 @@ fn armor_hit() -> Sound {
         )
 }
 
+fn armor_penetrate() -> Sound {
+    // A lower cracked plate impact. The short downward body gives a
+    // pass-through hit weight without resembling the clean deflection ring.
+    Sound::duration_secs(0.22)
+        .layer(
+            Oscillator::triangle(920.0)
+                .sweep_to(210.0)
+                .duration(0.18)
+                .gain(0.25)
+                .envelope(
+                    Envelope::new()
+                        .attack(0.0)
+                        .decay(0.13)
+                        .sustain(0.0)
+                        .release(0.05),
+                ),
+        )
+        .layer(
+            Oscillator::sine(1380.0)
+                .sweep_to(540.0)
+                .duration(0.10)
+                .gain(0.12)
+                .envelope(Envelope::fast_decay()),
+        )
+        .layer(
+            Noise::white()
+                .seed(43)
+                .duration(0.045)
+                .high_pass(700.0)
+                .low_pass(5200.0)
+                .gain(0.22)
+                .envelope(Envelope::fast_decay()),
+        )
+}
+
 fn shield_hit() -> Sound {
     // A thin rising glass tone, so a shield reads apart from plate and flesh.
     Sound::duration_secs(0.20)
@@ -536,6 +573,40 @@ fn empty_click() -> Sound {
         )
 }
 
+fn chamber_charge() -> Sound {
+    // A restrained electrical ratchet: audible between shots, but short and
+    // soft enough that repeated charge steps do not become another gunshot.
+    Sound::duration_secs(0.10)
+        .layer(
+            Oscillator::triangle(520.0)
+                .sweep_to(820.0)
+                .duration(0.075)
+                .gain(0.16)
+                .envelope(
+                    Envelope::new()
+                        .attack(0.004)
+                        .decay(0.055)
+                        .sustain(0.0)
+                        .release(0.016),
+                ),
+        )
+        .layer(
+            Oscillator::sine(1160.0)
+                .start_at(0.012)
+                .duration(0.045)
+                .gain(0.08)
+                .envelope(Envelope::fast_decay()),
+        )
+        .layer(
+            Noise::white()
+                .seed(71)
+                .duration(0.014)
+                .high_pass(1500.0)
+                .gain(0.08)
+                .envelope(Envelope::fast_decay()),
+        )
+}
+
 fn cylinder_full() -> Sound {
     // Five light ratchet teeth resolve into a lower lock. The rhythm is long
     // enough to read as a cylinder, but short enough not to mask gunfire.
@@ -546,7 +617,7 @@ fn cylinder_full() -> Sound {
                 Oscillator::triangle(22000.0)
                     .sweep_to(38.0)
                     .duration(0.02)
-                    .gain(0.15-(gainplus as f32*0.01))
+                    .gain(0.15 - (gainplus as f32 * 0.01))
                     .envelope(
                         Envelope::new()
                             .attack(0.003)

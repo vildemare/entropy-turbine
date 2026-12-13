@@ -12,7 +12,7 @@ During play the window captures the pointer, and the aim mark is a small brass c
 
 Collectables award points during a level. The checkpoint shop shows phase, kills, banked points, and three functioning upgrades. Each row shows its current value, next value, and cost. Unaffordable and maxed offers are dimmed; clicking them has no effect. Continue starts the next phase.
 
-Each upgrade type has its own price ladder: **10 → 12 → 14 → 18 → 24 → 32 → 42 → 50**, then stays at **50**. The Gunslinger rows stop at 5000 health, 20 chambers, and a 0.150 second quickload. Buying health only raises the next health price; capacity and quickloader prices rise when those upgrades are bought. The first phase offers up to 93 base points if every enemy and reinforcement is defeated. Each bounty rises off the ground and pays the shared bank. Actual earnings should be lower when enemies escape or reinforcements do not arrive. Tune this after playtests.
+Each upgrade type has its own price ladder: **10 → 12 → 14 → 18 → 24 → 32 → 42 → 50**, then stays at **50**. The Gunslinger rows stop at 5000 health, 20 chambers, and 8 firing actions per second. Buying health only raises the next health price; capacity and fire-rate prices rise when those upgrades are bought. Fire-rate improvement is proportional to the purchase price. The first phase offers up to 93 base points if every enemy and reinforcement is defeated. Each bounty rises off the ground and pays the shared bank. Actual earnings should be lower when enemies escape or reinforcements do not arrive. Tune this after playtests.
 
 ```text
 CHECKPOINT SHOP
@@ -27,7 +27,7 @@ That board is the Gunslinger's, and it is the one on screen today. The [cast](pl
 
 | Character | Weapon rows to show | In the build |
 | --- | --- | --- |
-| Gunslinger | Slug capacity, quickload. Later: heat, explosive, and piercing ammunition | Yes |
+| Gunslinger | Chamber capacity, fire rate. Later: explosive and piercing ammunition | Yes |
 | Mage | Fuel capacity, patch duration | No |
 | Steamist | Canister capacity, how quickly the cross travels | No |
 

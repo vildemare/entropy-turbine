@@ -6,6 +6,7 @@ mod combat;
 mod enemy;
 mod player;
 mod shield;
+mod weapon;
 mod world;
 
 mod audio;
@@ -126,6 +127,7 @@ fn main() {
                     .chain(),
                 (
                     combat::bloom_bursts,
+                    combat::scatter_impact_sparks,
                     combat::fade_combat_flashes,
                     combat::collect_orbs,
                     combat::expire_projectiles,

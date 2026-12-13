@@ -12,23 +12,27 @@ use animation::{CharacterAsset, CharacterModel};
 
 use crate::audio::{self, SoundBank};
 use crate::combat::{
-    Damage, Delivery, Faction, Health, HitCircle, HitCooldown, Lifetime, Material, Projectile,
+    Damage, Delivery, Faction, Health, HitCircle, HitCooldown, ImpactColor, Lifetime, Material,
+    Projectile,
 };
 use crate::enemy::{self, Cover};
 use crate::session::{Phase, Session};
+pub use crate::weapon::gunslinger_revolvers::GunslingerWeapon;
+use crate::weapon::gunslinger_revolvers::{self, SPEC as REVOLVERS};
 use crate::world::camera;
 use crate::world::route;
 use crate::world::visuals::Visuals;
 
 pub const PLAYER_Y: f32 = 0.75;
 
-pub fn reload_wait_ms_for(purchases: u32) -> u32 {
-    let revolver = crate::character::gunslinger().revolver();
-    revolver
-        .starting_reload
-        .saturating_sub(revolver.reload_upgrade.saturating_mul(purchases))
-        .max(revolver.min_reload)
-        .as_millis() as u32
+pub const UPGRADE_PRICE_STEPS: [u32; 8] = [10, 12, 14, 18, 24, 32, 42, 50];
+
+pub fn upgrade_price(purchases: u32) -> u32 {
+    UPGRADE_PRICE_STEPS[(purchases as usize).min(UPGRADE_PRICE_STEPS.len() - 1)]
+}
+
+pub fn fire_interval_for(purchases: u32) -> Duration {
+    gunslinger_revolvers::fire_interval_for(purchases, upgrade_price)
 }
 
 #[derive(Component)]
@@ -64,31 +68,30 @@ pub struct FireCooldown(pub Duration);
 pub struct PlayerProgression {
     pub health_level: u32,
     pub capacity_level: u32,
-    pub reload_level: u32,
+    pub fire_rate_level: u32,
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlayerStats {
     pub max_health: u32,
     pub capacity: u8,
-    pub reload_wait_ms: u32,
+    pub fire_interval: Duration,
 }
 
 impl PlayerProgression {
     pub fn stats(self) -> PlayerStats {
         let gunslinger = crate::character::gunslinger();
-        let revolver = gunslinger.revolver();
         PlayerStats {
             max_health: gunslinger.health()
                 + self.health_level.min(
                     (gunslinger.max_health() - gunslinger.health())
                         / gunslinger.health_per_upgrade(),
                 ) * gunslinger.health_per_upgrade(),
-            capacity: revolver.starting_capacity
+            capacity: REVOLVERS.starting_capacity
                 + self.capacity_level.min(u32::from(
-                    revolver.max_capacity - revolver.starting_capacity,
+                    REVOLVERS.max_capacity - REVOLVERS.starting_capacity,
                 )) as u8,
-            reload_wait_ms: reload_wait_ms_for(self.reload_level),
+            fire_interval: fire_interval_for(self.fire_rate_level),
         }
     }
 }
@@ -109,7 +112,7 @@ pub fn apply_progression(
             .saturating_add(next.max_health.saturating_sub(stats.max_health))
             .min(next.max_health)
     };
-    weapon.apply_stats(next);
+    weapon.apply_stats(next.capacity, next.fire_interval);
     if restore {
         weapon.refill();
     }
@@ -142,199 +145,6 @@ pub fn refresh_gear(
                 request.refill,
             );
         }
-    }
-}
-
-#[derive(Clone)]
-pub struct RevolverDrum {
-    pub chambers: Vec<bool>,
-    pub next: usize,
-    pub spin_steps: u32,
-}
-
-impl RevolverDrum {
-    fn new(capacity: usize) -> Self {
-        Self {
-            chambers: vec![true; capacity],
-            next: 0,
-            spin_steps: 0,
-        }
-    }
-
-    fn fire(&mut self) -> bool {
-        let count = self.chambers.len();
-        let Some(offset) = (0..count).find(|offset| self.chambers[(self.next + offset) % count])
-        else {
-            return false;
-        };
-        let index = (self.next + offset) % count;
-        self.chambers[index] = false;
-        self.next = (index + 1) % count;
-        let mut steps = offset + 1;
-        if let Some(skip) = (0..count).find(|skip| self.chambers[(self.next + *skip) % count]) {
-            self.next = (self.next + skip) % count;
-            steps += skip;
-        }
-        self.spin_steps += steps as u32;
-        true
-    }
-
-    fn load_one(&mut self) -> bool {
-        let count = self.chambers.len();
-        let Some(index) = (0..count)
-            .map(|offset| (self.next + offset) % count)
-            .find(|&index| !self.chambers[index])
-        else {
-            return false;
-        };
-        self.chambers[index] = true;
-        true
-    }
-}
-
-#[derive(Component)]
-pub struct GunslingerWeapon {
-    pub rounds: u8,
-    pub capacity: u8,
-    pub reload_wait_ms: u32,
-    pub reload_remaining: Duration,
-    pub recharging: bool,
-    pub waiting_for_loader: bool,
-    pub drums: [RevolverDrum; 2],
-    next_gun: usize,
-    next_reload_gun: usize,
-    dry_trigger_latched: bool,
-}
-
-impl Default for GunslingerWeapon {
-    fn default() -> Self {
-        let stats = PlayerProgression::default().stats();
-        Self {
-            rounds: stats.capacity,
-            capacity: stats.capacity,
-            reload_wait_ms: stats.reload_wait_ms,
-            reload_remaining: Duration::from_millis(stats.reload_wait_ms as u64),
-            recharging: false,
-            waiting_for_loader: false,
-            drums: [
-                RevolverDrum::new(usize::from(stats.capacity.div_ceil(2))),
-                RevolverDrum::new(usize::from(stats.capacity / 2)),
-            ],
-            next_gun: 0,
-            next_reload_gun: 0,
-            dry_trigger_latched: false,
-        }
-    }
-}
-
-impl GunslingerWeapon {
-    pub fn can_fire(&self) -> bool {
-        self.rounds > 0 && !self.recharging
-    }
-
-    pub fn refill(&mut self) {
-        for drum in &mut self.drums {
-            drum.chambers.fill(true);
-        }
-        self.rounds = self.capacity;
-        self.reload_remaining = Duration::from_millis(self.reload_wait_ms as u64);
-        self.recharging = false;
-        self.waiting_for_loader = false;
-        self.dry_trigger_latched = false;
-    }
-
-    pub fn apply_stats(&mut self, stats: PlayerStats) {
-        let sizes = [
-            usize::from(stats.capacity.div_ceil(2)),
-            usize::from(stats.capacity / 2),
-        ];
-        for (drum, size) in self.drums.iter_mut().zip(sizes) {
-            drum.chambers.resize(size, true);
-            drum.next %= size;
-            if let Some(offset) =
-                (0..size).find(|offset| drum.chambers[(drum.next + *offset) % size])
-            {
-                drum.next = (drum.next + offset) % size;
-            }
-            drum.spin_steps = drum.next as u32;
-        }
-        self.capacity = stats.capacity;
-        self.rounds = self
-            .drums
-            .iter()
-            .flat_map(|drum| &drum.chambers)
-            .filter(|&&loaded| loaded)
-            .count() as u8;
-        self.reload_wait_ms = stats.reload_wait_ms;
-        if self.waiting_for_loader {
-            self.reload_remaining = self
-                .reload_remaining
-                .min(Duration::from_millis(self.reload_wait_ms as u64));
-        }
-    }
-
-    /// Advances the loader and reports the transition to a completely full
-    /// pair of cylinders.
-    fn advance_reload(&mut self, delta: Duration) -> bool {
-        let was_full = self.rounds == self.capacity;
-        if !self.waiting_for_loader && !self.recharging {
-            return false;
-        }
-        let chamber = crate::character::gunslinger().revolver().quickload_chamber;
-        let mut delta = delta;
-        while (self.waiting_for_loader || self.recharging) && delta >= self.reload_remaining {
-            delta -= self.reload_remaining;
-            if self.waiting_for_loader {
-                self.waiting_for_loader = false;
-                self.recharging = true;
-                self.reload_remaining = chamber;
-            } else {
-                self.load_round();
-                if self.rounds == self.capacity {
-                    self.recharging = false;
-                    self.reload_remaining = Duration::from_millis(self.reload_wait_ms as u64);
-                    break;
-                }
-                self.reload_remaining = chamber;
-            }
-        }
-        if self.waiting_for_loader || self.recharging {
-            self.reload_remaining -= delta;
-        }
-        !was_full && self.rounds == self.capacity
-    }
-
-    fn fire_round(&mut self) -> Option<usize> {
-        let gun = if self.drums[self.next_gun].fire() {
-            self.next_gun
-        } else {
-            let other = 1 - self.next_gun;
-            if !self.drums[other].fire() {
-                return None;
-            }
-            other
-        };
-        self.rounds -= 1;
-        self.next_gun = 1 - gun;
-        self.recharging = self.rounds == 0;
-        self.waiting_for_loader = true;
-        self.reload_remaining = Duration::from_millis(self.reload_wait_ms as u64);
-        Some(gun)
-    }
-
-    fn load_round(&mut self) {
-        let gun = if self.drums[self.next_reload_gun].load_one() {
-            self.next_reload_gun
-        } else {
-            let other = 1 - self.next_reload_gun;
-            if !self.drums[other].load_one() {
-                return;
-            }
-            other
-        };
-        self.drums[gun].spin_steps += 1;
-        self.rounds += 1;
-        self.next_reload_gun = 1 - gun;
     }
 }
 
@@ -492,26 +302,23 @@ pub fn shoot(
     }
     for (entity, transform, intent, mut cooldown, mut weapon) in &mut players {
         cooldown.0 = cooldown.0.saturating_sub(time.delta());
+        let charge = weapon.advance_charge(time.delta());
+        if charge.levels_added > 0 {
+            audio::play_game(&mut commands, &sounds.chamber_charge, 0.16, 1.0);
+        }
+        if charge.became_full {
+            audio::play_game(&mut commands, &sounds.cylinder_full, 0.30, 1.0);
+        }
         if !intent.firing {
-            weapon.dry_trigger_latched = false;
-            if weapon.advance_reload(time.delta()) {
-                audio::play_game(&mut commands, &sounds.cylinder_full, 0.30, 1.0);
-            }
+            weapon.release_trigger();
             continue;
         }
         if cooldown.0 > Duration::ZERO {
-            if weapon.advance_reload(time.delta()) {
-                audio::play_game(&mut commands, &sounds.cylinder_full, 0.30, 1.0);
-            }
             continue;
         }
         if !weapon.can_fire() {
-            if weapon.rounds == 0 && !weapon.dry_trigger_latched {
+            if weapon.take_empty_click() {
                 audio::play_game(&mut commands, &sounds.empty_click, 0.34, 1.0);
-                weapon.dry_trigger_latched = true;
-            }
-            if weapon.advance_reload(time.delta()) {
-                audio::play_game(&mut commands, &sounds.cylinder_full, 0.30, 1.0);
             }
             continue;
         }
@@ -519,33 +326,37 @@ pub fn shoot(
         direction.y = 0.0;
         let direction = direction.normalize_or_zero();
         if direction == Vec3::ZERO {
-            if weapon.advance_reload(time.delta()) {
-                audio::play_game(&mut commands, &sounds.cylinder_full, 0.30, 1.0);
-            }
             continue;
         }
-        let Some(gun) = weapon.fire_round() else {
-            if !weapon.dry_trigger_latched {
+        let Some(fired) = weapon.fire() else {
+            if weapon.take_empty_click() {
                 audio::play_game(&mut commands, &sounds.empty_click, 0.34, 1.0);
-                weapon.dry_trigger_latched = true;
-            }
-            if weapon.advance_reload(time.delta()) {
-                audio::play_game(&mut commands, &sounds.cylinder_full, 0.30, 1.0);
             }
             continue;
         };
-        weapon.dry_trigger_latched = weapon.rounds == 0;
-        let revolver = crate::character::gunslinger().revolver();
-        cooldown.0 = revolver.fire_interval;
-        let side = if gun == 0 { -1.0 } else { 1.0 };
-        let lateral = Vec3::new(direction.z, 0.0, -direction.x) * side * revolver.muzzle_side;
-        let muzzle = transform.translation + direction * revolver.muzzle_forward + lateral;
+        cooldown.0 = weapon.fire_interval;
+        let shot_material = visuals.player_bullet_materials[fired
+            .charge
+            .material_index()
+            .expect("a fired chamber has charge")]
+        .clone();
+        let impact_color = match fired.charge {
+            crate::weapon::gunslinger_revolvers::ChargeLevel::Low => Color::srgb(1.0, 0.10, 0.035),
+            crate::weapon::gunslinger_revolvers::ChargeLevel::Medium => {
+                Color::srgb(1.0, 0.62, 0.055)
+            }
+            crate::weapon::gunslinger_revolvers::ChargeLevel::High => Color::srgb(0.16, 0.58, 1.0),
+            crate::weapon::gunslinger_revolvers::ChargeLevel::Empty => unreachable!(),
+        };
+        let side = if fired.gun == 0 { -1.0 } else { 1.0 };
+        let lateral = Vec3::new(direction.z, 0.0, -direction.x) * side * REVOLVERS.muzzle_side;
+        let muzzle = transform.translation + direction * REVOLVERS.muzzle_forward + lateral;
         for (shot_direction, shot_muzzle) in paired_shots(direction, muzzle) {
             commands.spawn((
                 Projectile {
                     direction: shot_direction,
-                    speed: revolver.projectile_speed,
-                    radius: revolver.projectile_radius,
+                    speed: REVOLVERS.projectile_speed,
+                    radius: REVOLVERS.projectile_radius,
                     previous: shot_muzzle,
                     spent: false,
                     faction: Faction::Player,
@@ -553,16 +364,17 @@ pub fn shoot(
                     delivery: Delivery::Energy,
                     owner: entity,
                 },
-                Damage(revolver.projectile_damage),
+                Damage(fired.damage),
+                ImpactColor(impact_color),
                 crate::combat::Ricochet(2),
-                Lifetime(revolver.projectile_lifetime.as_secs_f32()),
+                Lifetime(REVOLVERS.projectile_lifetime.as_secs_f32()),
                 Mesh3d(visuals.player_bullet_mesh.clone()),
-                MeshMaterial3d(visuals.bullet_material.clone()),
+                MeshMaterial3d(shot_material.clone()),
                 Transform::from_translation(shot_muzzle)
                     .with_rotation(Quat::from_rotation_y(
                         shot_direction.x.atan2(shot_direction.z),
                     ))
-                    .with_scale(Vec3::splat(revolver.projectile_scale)),
+                    .with_scale(Vec3::splat(REVOLVERS.projectile_scale)),
             ));
         }
         audio::play_game(&mut commands, sounds.player_shot(), 0.34, 1.0);
@@ -570,12 +382,11 @@ pub fn shoot(
 }
 
 fn paired_shots(direction: Vec3, muzzle: Vec3) -> [(Vec3, Vec3); 2] {
-    let revolver = crate::character::gunslinger().revolver();
     let lateral = Vec3::new(direction.z, 0.0, -direction.x);
     [-1.0, 1.0].map(|side| {
         (
-            (direction + lateral * side * revolver.pair_spread).normalize(),
-            muzzle + lateral * side * revolver.pair_muzzle_offset,
+            (direction + lateral * side * REVOLVERS.pair_spread).normalize(),
+            muzzle + lateral * side * REVOLVERS.pair_muzzle_offset,
         )
     })
 }
@@ -591,28 +402,25 @@ mod tests {
         let build = PlayerProgression {
             health_level: 2,
             capacity_level: 3,
-            reload_level: 4,
+            fire_rate_level: 4,
         };
         let expected = PlayerStats {
             max_health: 1400,
             capacity: 9,
-            reload_wait_ms: 750,
+            fire_interval: fire_interval_for(4),
         };
         assert_eq!(build.stats(), expected);
         assert_eq!(
             PlayerProgression {
                 health_level: 100,
                 capacity_level: 100,
-                reload_level: 100
+                fire_rate_level: 100
             }
             .stats(),
             PlayerStats {
                 max_health: crate::character::gunslinger().max_health(),
-                capacity: crate::character::gunslinger().revolver().max_capacity,
-                reload_wait_ms: crate::character::gunslinger()
-                    .revolver()
-                    .min_reload
-                    .as_millis() as u32
+                capacity: REVOLVERS.max_capacity,
+                fire_interval: REVOLVERS.minimum_fire_interval,
             }
         );
         let mut stats = PlayerProgression::default().stats();
@@ -622,103 +430,52 @@ mod tests {
         assert_eq!(stats, expected);
         assert_eq!(health.0, 1000);
         assert_eq!(weapon.capacity, 9);
-        assert_eq!(weapon.reload_wait_ms, 750);
+        assert_eq!(weapon.fire_interval, fire_interval_for(4));
         apply_progression(build, &mut stats, &mut health, &mut weapon, false);
         assert_eq!(health.0, 1000);
-        assert_eq!(weapon.rounds, 9);
+        assert!(weapon.is_full());
         apply_progression(build, &mut stats, &mut health, &mut weapon, true);
         assert_eq!(health.0, 1400);
-        assert_eq!(weapon.rounds, 9);
+        assert!(weapon.is_full());
     }
 
     #[test]
-    fn quickloader_upgrades_use_exact_millisecond_steps() {
-        assert_eq!(
-            (0..=6).map(reload_wait_ms_for).collect::<Vec<_>>(),
-            vec![1050, 975, 900, 825, 750, 675, 600]
-        );
-        assert_eq!(reload_wait_ms_for(12), 150);
-        assert_eq!(reload_wait_ms_for(100), 150);
+    fn fire_rate_upgrades_scale_with_price_and_keep_recharge_ratio() {
+        assert_eq!(fire_interval_for(0), Duration::from_millis(200));
+        assert!(fire_interval_for(1) < fire_interval_for(0));
+        assert_eq!(fire_interval_for(100), Duration::from_millis(125));
         let mut weapon = GunslingerWeapon::default();
-        weapon.apply_stats(
-            PlayerProgression {
-                reload_level: 1,
-                ..default()
-            }
-            .stats(),
-        );
-        assert_eq!(weapon.reload_wait_ms, 975);
-        assert_eq!(weapon.reload_remaining, Duration::from_millis(1050));
+        let stats = PlayerProgression {
+            fire_rate_level: 1,
+            ..default()
+        }
+        .stats();
+        weapon.apply_stats(stats.capacity, stats.fire_interval);
+        assert_eq!(weapon.fire_interval, fire_interval_for(1));
+        assert_eq!(weapon.recharge_interval, weapon.fire_interval.mul_f32(1.5));
     }
 
     #[test]
-    fn drums_track_shots_reload_and_capacity() {
+    fn drums_track_charge_shots_and_capacity() {
         let mut weapon = GunslingerWeapon::default();
         assert_eq!(
             (0..6)
-                .map(|_| weapon.fire_round().unwrap())
+                .map(|_| weapon.fire().unwrap().gun)
                 .collect::<Vec<_>>(),
             vec![0, 1, 0, 1, 0, 1]
         );
-        assert_eq!(weapon.rounds, 0);
-        assert!(
-            weapon
-                .drums
-                .iter()
-                .all(|drum| drum.chambers.iter().all(|&loaded| !loaded))
-        );
-        weapon.load_round();
-        assert_eq!(weapon.rounds, 1);
-        assert_eq!(weapon.fire_round(), Some(0));
-        assert_eq!(weapon.rounds, 0);
-        weapon.apply_stats(
-            PlayerProgression {
-                capacity_level: 1,
-                ..default()
-            }
-            .stats(),
-        );
+        assert_eq!(weapon.total_charge(), 12);
+        let stats = PlayerProgression {
+            capacity_level: 1,
+            ..default()
+        }
+        .stats();
+        weapon.apply_stats(stats.capacity, stats.fire_interval);
         assert_eq!(weapon.capacity, 7);
-        assert_eq!(weapon.rounds, 1);
         assert_eq!(weapon.drums[0].chambers.len(), 4);
         assert_eq!(weapon.drums[1].chambers.len(), 3);
-        assert_eq!(weapon.drums[0].next, 3);
-        assert!(weapon.drums[0].chambers[weapon.drums[0].next]);
         weapon.refill();
-        assert_eq!(weapon.rounds, weapon.capacity);
-        assert!(
-            weapon
-                .drums
-                .iter()
-                .all(|drum| drum.chambers.iter().all(|&loaded| loaded))
-        );
-    }
-
-    #[test]
-    fn quiet_partial_magazine_refills_before_the_next_shot() {
-        let mut weapon = GunslingerWeapon::default();
-        for _ in 0..5 {
-            weapon.fire_round();
-        }
-        assert_eq!(weapon.rounds, 1);
-        assert!(weapon.can_fire());
-        weapon.advance_reload(Duration::from_millis(1049));
-        assert_eq!(weapon.rounds, 1);
-        assert!(weapon.can_fire());
-        weapon.advance_reload(Duration::from_millis(1));
-        assert!(weapon.recharging);
-        assert!(!weapon.can_fire());
-        assert!(
-            weapon.advance_reload(Duration::from_millis(
-                5 * crate::character::gunslinger()
-                    .revolver()
-                    .quickload_chamber
-                    .as_millis() as u64,
-            ))
-        );
-        assert_eq!(weapon.rounds, weapon.capacity);
-        assert!(weapon.can_fire());
-        assert!(!weapon.advance_reload(Duration::from_secs(1)));
+        assert!(weapon.is_full());
     }
 
     #[test]
@@ -731,11 +488,9 @@ mod tests {
             .add_systems(Update, shoot);
         let mut weapon = GunslingerWeapon::default();
         for drum in &mut weapon.drums {
-            drum.chambers.fill(false);
+            drum.chambers
+                .fill(crate::weapon::gunslinger_revolvers::ChargeLevel::Empty);
         }
-        weapon.rounds = 0;
-        weapon.recharging = true;
-        weapon.waiting_for_loader = true;
         let player = app
             .world_mut()
             .spawn((
@@ -777,21 +532,7 @@ mod tests {
     }
 
     #[test]
-    fn another_shot_restarts_the_quiet_reload_wait() {
-        let mut weapon = GunslingerWeapon::default();
-        weapon.fire_round();
-        weapon.advance_reload(Duration::from_millis(500));
-        weapon.fire_round();
-        assert_eq!(weapon.reload_remaining, Duration::from_millis(1050));
-        weapon.advance_reload(Duration::from_millis(800));
-        assert_eq!(weapon.rounds, 4);
-        assert!(!weapon.recharging);
-        weapon.advance_reload(Duration::from_millis(250));
-        assert!(weapon.recharging);
-    }
-
-    #[test]
-    fn six_alternating_shots_trigger_locked_quickload() {
+    fn alternating_full_charge_shots_deal_three_hundred_each() {
         let mut app = App::new();
         app.insert_resource(Time::<()>::default())
             .insert_resource(Session::default())
@@ -816,10 +557,6 @@ mod tests {
             app.world_mut().get_mut::<FireCooldown>(player).unwrap().0 = Duration::ZERO;
             app.update();
         }
-        let weapon = app.world().get::<GunslingerWeapon>(player).unwrap();
-        assert_eq!(weapon.rounds, 0);
-        assert!(weapon.recharging);
-        assert!(!weapon.can_fire());
         let mut shots: Vec<_> = app
             .world_mut()
             .query::<(&Projectile, &Transform)>()
@@ -833,63 +570,27 @@ mod tests {
                 .query::<(&Projectile, &Transform)>()
                 .iter(app.world())
                 .all(|(shot, transform)| {
-                    let revolver = crate::character::gunslinger().revolver();
-                    (shot.speed - revolver.projectile_speed).abs() < 0.001
-                        && (shot.radius - revolver.projectile_radius).abs() < 0.001
-                        && transform.scale == Vec3::splat(revolver.projectile_scale)
+                    (shot.speed - REVOLVERS.projectile_speed).abs() < 0.001
+                        && (shot.radius - REVOLVERS.projectile_radius).abs() < 0.001
+                        && transform.scale == Vec3::splat(REVOLVERS.projectile_scale)
                 })
         );
         assert!(
             app.world_mut()
                 .query::<(&Projectile, &Damage)>()
                 .iter(app.world())
-                .all(|(_, damage)| {
-                    damage.0 == crate::character::gunslinger().revolver().projectile_damage
-                })
+                .all(|(_, damage)| damage.0 == 300)
         );
         shots.sort_by(f32::total_cmp);
         assert!(shots[0] < -0.3 && shots[11] > 0.3);
 
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(1100));
-        app.update();
         assert_eq!(
-            app.world().get::<GunslingerWeapon>(player).unwrap().rounds,
-            0
-        );
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(10));
-        app.update();
-        assert_eq!(
-            app.world().get::<GunslingerWeapon>(player).unwrap().rounds,
-            1
-        );
-        assert!(
-            !app.world()
+            app.world()
                 .get::<GunslingerWeapon>(player)
                 .unwrap()
-                .can_fire()
-        );
-        assert_eq!(
-            app.world_mut()
-                .query::<&Projectile>()
-                .iter(app.world())
-                .count(),
+                .total_charge(),
             12
         );
-        app.world_mut()
-            .get_mut::<PlayerIntent>(player)
-            .unwrap()
-            .firing = false;
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(300));
-        app.update();
-        let weapon = app.world().get::<GunslingerWeapon>(player).unwrap();
-        assert_eq!(weapon.rounds, weapon.capacity);
-        assert!(weapon.can_fire());
     }
 
     #[test]

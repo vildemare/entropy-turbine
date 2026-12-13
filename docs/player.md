@@ -15,7 +15,7 @@ Do not invent the fourth role to fill the roster. Add it when its weapon, and th
 
 Every character can upgrade maximum health. Avoid adding a shared energy pool unless a later ability genuinely needs one. Health, ammunition, and points are enough. Fuel in the Mage's tanks and canisters in the Steamist's launcher are that character's ammunition, not a pool the others draw from.
 
-Holding the fire button slows movement and the run animation to two thirds speed while the weapon is using that hold: firing, casting, or building pressure. The Gunslinger's quickloader is the current exception, described on that character's page.
+Holding the fire button slows movement and the run animation to two thirds speed while the weapon can act on that hold: firing, casting, or building pressure. An empty Gunslinger chamber does not keep the character slowed while it charges.
 
 Purchased levels form the player build. Derive maximum health and the weapon's limits from that build whenever it changes and at phase start. Keep current health and the weapon's live timers as combat state. Continuing from a checkpoint restores health and refills the weapon.
 

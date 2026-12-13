@@ -68,6 +68,13 @@
             duration_secs: 0.18,
         ),
         (
+            id: "armor_penetrate",
+            file: "armor_penetrate.wav",
+            origin: synthesized,
+            definition: "0ea43c3c64eacc511c456d8bae95f85f3e769dd3bdab4a6a0239e45e94e5168c",
+            duration_secs: 0.22,
+        ),
+        (
             id: "shield_hit",
             file: "shield_hit.wav",
             origin: synthesized,
@@ -115,6 +122,13 @@
             origin: synthesized,
             definition: "72608cc73acec760eaace42d0a1c6c8ccb4943205d09e270a7eedf878569738d",
             duration_secs: 0.11,
+        ),
+        (
+            id: "chamber_charge",
+            file: "chamber_charge.wav",
+            origin: synthesized,
+            definition: "381cf3bc3c31d50cb0ff27ccdb709c6d538b4b573caafa930e06ee96e6a6938c",
+            duration_secs: 0.1,
         ),
         (
             id: "cylinder_full",

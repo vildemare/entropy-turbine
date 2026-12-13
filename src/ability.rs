@@ -144,8 +144,11 @@ pub enum Notice {
     },
     Impact,
     FriendlyStop,
-    /// A flat reduction kept some of this hit.
-    Armor,
+    /// A flat reduction kept some of this hit. `penetrated` says whether any
+    /// damage remained for a later layer.
+    Armor {
+        penetrated: bool,
+    },
     /// A live shield spent some of its pool on this hit.
     Shield {
         target: Entity,
@@ -237,7 +240,9 @@ fn handle(
         Ability::ReduceDamage(amount) => {
             let taken = hit.damage.min(amount);
             if taken > 0 {
-                notices.push(Notice::Armor);
+                notices.push(Notice::Armor {
+                    penetrated: hit.damage > taken,
+                });
             }
             hit.damage -= taken;
             if hit.damage == 0 {
@@ -518,12 +523,20 @@ mod tests {
         assert_eq!(
             app.world().resource::<Heard>().0,
             vec![
-                Notice::Armor,
+                Notice::Armor { penetrated: true },
                 Notice::Hurt {
                     player: false,
                     by: Entity::PLACEHOLDER,
                 },
             ]
+        );
+
+        app.world_mut().resource_mut::<Heard>().0.clear();
+        app.world_mut().write_message(strike(armored, 40));
+        app.update();
+        assert_eq!(
+            app.world().resource::<Heard>().0,
+            vec![Notice::Armor { penetrated: false }]
         );
 
         app.world_mut().resource_mut::<Heard>().0.clear();

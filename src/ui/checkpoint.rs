@@ -13,7 +13,8 @@ use crate::enemy::{
     Drift, EncounterDirector, Enemy, EvolutionBot, EvolutionLab, Grenadier, VolleyPiece, ZapBot,
 };
 use crate::player::{
-    self, GunslingerWeapon, PLAYER_Y, Player, PlayerProgression, PlayerStats, reload_wait_ms_for,
+    self, GunslingerWeapon, PLAYER_Y, Player, PlayerProgression, PlayerStats, fire_interval_for,
+    upgrade_price,
 };
 use crate::session::{Phase, Session};
 use crate::ui::UiFonts;
@@ -37,7 +38,7 @@ pub struct CheckpointContinue;
 pub enum UpgradeKind {
     Health,
     Capacity,
-    Recharge,
+    FireRate,
 }
 
 #[derive(Component)]
@@ -46,14 +47,8 @@ pub struct ShopPurchase(pub UpgradeKind);
 #[derive(Component)]
 pub struct ShopLabel(pub UpgradeKind);
 
-const PRICE_STEPS: [u32; 8] = [10, 12, 14, 18, 24, 32, 42, 50];
-
-fn upgrade_price(purchases: u32) -> u32 {
-    PRICE_STEPS[(purchases as usize).min(PRICE_STEPS.len() - 1)]
-}
-
-fn seconds_label(milliseconds: u32) -> String {
-    format!("{}.{:03}s", milliseconds / 1000, milliseconds % 1000)
+fn rate_label(interval: std::time::Duration) -> String {
+    format!("{:.2}/s", 1.0 / interval.as_secs_f32())
 }
 
 fn offer(kind: UpgradeKind, progression: &PlayerProgression) -> (String, Option<u32>) {
@@ -77,35 +72,36 @@ fn offer(kind: UpgradeKind, progression: &PlayerProgression) -> (String, Option<
             )
         }
         UpgradeKind::Capacity => {
-            let available = (stats.capacity < gunslinger.revolver().max_capacity)
+            let available = (stats.capacity
+                < crate::weapon::gunslinger_revolvers::SPEC.max_capacity)
                 .then(|| upgrade_price(progression.capacity_level));
             (
                 if available.is_some() {
                     format!(
-                        "SLUG CAPACITY   {} → {}",
+                        "CHAMBER CAPACITY   {} → {}",
                         stats.capacity,
                         stats.capacity + 1
                     )
                 } else {
-                    format!("SLUG CAPACITY   {}", stats.capacity)
+                    format!("CHAMBER CAPACITY   {}", stats.capacity)
                 },
                 available,
             )
         }
-        UpgradeKind::Recharge => {
-            let available = (stats.reload_wait_ms
-                > gunslinger.revolver().min_reload.as_millis() as u32)
-                .then(|| upgrade_price(progression.reload_level));
-            let next = reload_wait_ms_for(progression.reload_level + 1);
+        UpgradeKind::FireRate => {
+            let available = (stats.fire_interval
+                > crate::weapon::gunslinger_revolvers::SPEC.minimum_fire_interval)
+                .then(|| upgrade_price(progression.fire_rate_level));
+            let next = fire_interval_for(progression.fire_rate_level + 1);
             (
                 if available.is_some() {
                     format!(
-                        "QUICKLOAD   {} → {}",
-                        seconds_label(stats.reload_wait_ms),
-                        seconds_label(next)
+                        "FIRE RATE   {} → {}",
+                        rate_label(stats.fire_interval),
+                        rate_label(next)
                     )
                 } else {
-                    format!("QUICKLOAD   {}", seconds_label(stats.reload_wait_ms))
+                    format!("FIRE RATE   {}", rate_label(stats.fire_interval))
                 },
                 available,
             )
@@ -165,7 +161,7 @@ pub fn spawn(commands: &mut Commands, fonts: &UiFonts) {
                     for kind in [
                         UpgradeKind::Health,
                         UpgradeKind::Capacity,
-                        UpgradeKind::Recharge,
+                        UpgradeKind::FireRate,
                     ] {
                         shop_button(panel, fonts, kind);
                     }
@@ -358,7 +354,7 @@ pub fn handle_shop_buttons(
         match purchase.0 {
             UpgradeKind::Health => progression.health_level += 1,
             UpgradeKind::Capacity => progression.capacity_level += 1,
-            UpgradeKind::Recharge => progression.reload_level += 1,
+            UpgradeKind::FireRate => progression.fire_rate_level += 1,
         }
         refresh.write(player::GearRefresh { refill: false });
     }
@@ -545,7 +541,7 @@ mod tests {
         for kind in [
             UpgradeKind::Health,
             UpgradeKind::Capacity,
-            UpgradeKind::Recharge,
+            UpgradeKind::FireRate,
         ] {
             app.world_mut().spawn((Button, ShopPurchase(kind), Pressed));
         }
@@ -553,7 +549,11 @@ mod tests {
         assert_eq!(app.world().resource::<Session>().points, 0);
         let build = app.world().get::<PlayerProgression>(player).unwrap();
         assert_eq!(
-            (build.health_level, build.capacity_level, build.reload_level),
+            (
+                build.health_level,
+                build.capacity_level,
+                build.fire_rate_level
+            ),
             (1, 1, 1)
         );
         assert_eq!(
@@ -561,7 +561,7 @@ mod tests {
             PlayerStats {
                 max_health: 1200,
                 capacity: 7,
-                reload_wait_ms: 975
+                fire_interval: fire_interval_for(1)
             }
         );
         assert_eq!(

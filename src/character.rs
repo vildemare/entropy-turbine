@@ -1,6 +1,7 @@
 //! Blueprints for the gunslinger and the machines.
 //!
-//! A definition is the body, the movement, the weapons, and the abilities.
+//! A definition is the body, movement, and innate abilities. Enemy weapon
+//! blueprints still live here for now; player weapons are independent modules.
 //! Spawn copies those onto an entity. Live timers, position, and remaining
 //! health stay on the entity. Speeds and sizes are the floats Bevy moves and
 //! draws with. Waits are [`Duration`]s. Health, damage, armor, and shields use
@@ -63,26 +64,6 @@ pub enum MovementSpec {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct RevolverSpec {
-    pub fire_interval: Duration,
-    pub starting_capacity: u8,
-    pub max_capacity: u8,
-    pub starting_reload: Duration,
-    pub reload_upgrade: Duration,
-    pub min_reload: Duration,
-    pub quickload_chamber: Duration,
-    pub projectile_speed: f32,
-    pub projectile_lifetime: Duration,
-    pub projectile_damage: u32,
-    pub projectile_radius: f32,
-    pub projectile_scale: f32,
-    pub pair_spread: f32,
-    pub pair_muzzle_offset: f32,
-    pub muzzle_forward: f32,
-    pub muzzle_side: f32,
-}
-
-#[derive(Clone, Copy, Debug)]
 pub struct RifleSpec {
     pub damage: u32,
     pub reload: Duration,
@@ -119,7 +100,6 @@ pub struct LauncherSpec {
 
 #[derive(Clone, Copy, Debug)]
 pub enum WeaponSpec {
-    Revolver(RevolverSpec),
     Rifle(RifleSpec),
     Zapper(ZapperSpec),
     Launcher(LauncherSpec),
@@ -251,13 +231,6 @@ impl CharacterDefinition {
         }
     }
 
-    pub fn revolver(&self) -> &RevolverSpec {
-        self.weapon(|weapon| match weapon {
-            WeaponSpec::Revolver(spec) => Some(spec),
-            _ => None,
-        })
-    }
-
     pub fn rifle(&self) -> &RifleSpec {
         self.weapon(|weapon| match weapon {
             WeaponSpec::Rifle(spec) => Some(spec),
@@ -381,24 +354,6 @@ pub fn gunslinger() -> &'static CharacterDefinition {
                 max_speed: 8.0,
                 shoot_move_factor: 0.667,
             })
-            .weapon(WeaponSpec::Revolver(RevolverSpec {
-                fire_interval: Duration::from_millis(140),
-                starting_capacity: 6,
-                max_capacity: 20,
-                starting_reload: Duration::from_millis(1050),
-                reload_upgrade: Duration::from_millis(75),
-                min_reload: Duration::from_millis(150),
-                quickload_chamber: Duration::from_millis(60),
-                projectile_speed: 45.3,
-                projectile_lifetime: Duration::from_millis(1125),
-                projectile_damage: 200,
-                projectile_radius: 0.113,
-                projectile_scale: 0.667,
-                pair_spread: 0.009,
-                pair_muzzle_offset: 0.025,
-                muzzle_forward: 0.95,
-                muzzle_side: 0.34,
-            }))
             .ability(AbilitySpec::HitGrace)
             .ability(AbilitySpec::PlayerLife)
             .ability(AbilitySpec::ArmGrace)

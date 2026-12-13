@@ -17,12 +17,14 @@ pub struct Visuals {
     pub zap_bolt_mesh: Handle<Mesh>,
     pub grenade_mesh: Handle<Mesh>,
     pub blast_ring_mesh: Handle<Mesh>,
-    pub bullet_material: Handle<StandardMaterial>,
+    /// Red, gold, and blue player-shot materials, indexed by charge - 1.
+    pub player_bullet_materials: [Handle<StandardMaterial>; 3],
     pub enemy_bullet_material: Handle<StandardMaterial>,
     pub evolution_bullet_material: Handle<StandardMaterial>,
     pub zap_bolt_material: Handle<StandardMaterial>,
     pub grenade_material: Handle<StandardMaterial>,
     pub blast_mark_material: Handle<StandardMaterial>,
+    pub impact_spark_materials: [Handle<StandardMaterial>; 2],
     pub barricade_mesh: Handle<Mesh>,
     pub barricade_material: Handle<StandardMaterial>,
     pub rubble_scene: Handle<WorldAsset>,
@@ -53,13 +55,21 @@ pub fn load(
         zap_bolt_mesh: meshes.add(Cuboid::new(1.0, 0.8, ZAP_BOLT_LENGTH)),
         grenade_mesh: meshes.add(Sphere::new(0.16)),
         blast_ring_mesh: meshes.add(Annulus::new(0.86, 1.0)),
-        bullet_material: materials.add(StandardMaterial {
-            base_color: Color::WHITE,
-            alpha_mode: AlphaMode::Blend,
-            unlit: true,
-            double_sided: true,
-            ..default()
-        }),
+        player_bullet_materials: [
+            player_bullet_material(
+                Color::srgba(1.0, 0.10, 0.035, 0.96),
+                LinearRgba::new(8.0, 0.06, 0.01, 1.0),
+            ),
+            player_bullet_material(
+                Color::srgba(1.0, 0.62, 0.055, 0.96),
+                LinearRgba::new(8.0, 2.4, 0.025, 1.0),
+            ),
+            player_bullet_material(
+                Color::srgba(0.16, 0.58, 1.0, 0.96),
+                LinearRgba::new(0.35, 3.2, 10.0, 1.0),
+            ),
+        ]
+        .map(|material| materials.add(material)),
         enemy_bullet_material: materials.add(Color::srgb(0.88, 0.19, 0.07)),
         evolution_bullet_material: materials.add(StandardMaterial {
             base_color: Color::srgb(1.0, 0.83, 0.12),
@@ -85,6 +95,17 @@ pub fn load(
             double_sided: true,
             ..default()
         }),
+        impact_spark_materials: [
+            spark_material(
+                Color::srgb(1.0, 0.76, 0.08),
+                LinearRgba::new(14.0, 5.0, 0.05, 1.0),
+            ),
+            spark_material(
+                Color::srgb(1.0, 0.12, 0.025),
+                LinearRgba::new(11.0, 0.12, 0.01, 1.0),
+            ),
+        ]
+        .map(|material| materials.add(material)),
         barricade_mesh: meshes.add(Cuboid::new(5.4, 1.1, 1.0)),
         barricade_material: materials.add(Color::srgb(0.20, 0.17, 0.13)),
         rubble_scene: asset_server
@@ -93,6 +114,26 @@ pub fn load(
         orb_material: materials.add(Color::srgb(0.95, 0.65, 0.18)),
         checkpoint_mesh: meshes.add(Cuboid::new(25.0, 0.08, 0.4)),
         checkpoint_material: materials.add(Color::srgb(0.76, 0.55, 0.22)),
+    }
+}
+
+fn player_bullet_material(base_color: Color, emissive: LinearRgba) -> StandardMaterial {
+    StandardMaterial {
+        base_color,
+        emissive,
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        double_sided: true,
+        ..default()
+    }
+}
+
+fn spark_material(base_color: Color, emissive: LinearRgba) -> StandardMaterial {
+    StandardMaterial {
+        base_color,
+        emissive,
+        unlit: true,
+        ..default()
     }
 }
 
@@ -118,12 +159,12 @@ fn player_bullet_mesh() -> Mesh {
     mesh.insert_attribute(
         Mesh::ATTRIBUTE_COLOR,
         vec![
-            [0.79, 0.88, 0.94, 1.0],
-            [0.70, 0.82, 0.91, 0.95],
-            [0.70, 0.82, 0.91, 0.95],
-            [0.55, 0.72, 0.84, 0.23],
-            [0.55, 0.72, 0.84, 0.23],
-            [0.55, 0.72, 0.84, 0.0],
+            [1.0, 1.0, 1.0, 1.0],
+            [1.0, 1.0, 1.0, 0.95],
+            [1.0, 1.0, 1.0, 0.95],
+            [1.0, 1.0, 1.0, 0.28],
+            [1.0, 1.0, 1.0, 0.28],
+            [1.0, 1.0, 1.0, 0.0],
         ],
     );
     mesh

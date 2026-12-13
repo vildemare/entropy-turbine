@@ -35,6 +35,10 @@ pub struct HitCircle {
 #[derive(Component)]
 pub struct Damage(pub u32);
 
+/// Optional visible impact-light color carried by a projectile.
+#[derive(Component, Clone, Copy)]
+pub struct ImpactColor(pub Color);
+
 #[derive(Component)]
 pub struct Lifetime(pub f32);
 
@@ -71,6 +75,14 @@ pub struct CombatFlash {
     remaining: f32,
     lifetime: f32,
     intensity: f32,
+}
+
+/// A tiny emissive chip thrown back from the visible surface of a hit.
+#[derive(Component)]
+pub struct ImpactSpark {
+    velocity: Vec3,
+    remaining: f32,
+    lifetime: f32,
 }
 
 /// A robot pushed out of place by a destroyed machine. It first follows the
@@ -169,12 +181,14 @@ pub fn move_projectiles(
 pub fn resolve_hits(
     session: Res<Session>,
     mut commands: Commands,
+    visuals: Res<Visuals>,
     mut strikes: MessageWriter<Struck>,
     mut bullets: Query<(
         &mut Transform,
         &mut Projectile,
         &Damage,
         Option<&mut Ricochet>,
+        Option<&ImpactColor>,
     )>,
     covers: Query<(Entity, &Transform, &Cover), Without<Projectile>>,
     boulders: Query<(Entity, &Transform), (With<Boulder>, Without<Projectile>)>,
@@ -183,7 +197,7 @@ pub fn resolve_hits(
     if session.phase != Phase::Playing {
         return;
     }
-    for (mut transform, mut bullet, damage, ricochet) in &mut bullets {
+    for (mut transform, mut bullet, damage, ricochet, impact_color) in &mut bullets {
         if bullet.spent {
             continue;
         }
@@ -192,6 +206,7 @@ pub fn resolve_hits(
         let mut nearest = 1.01;
         let mut target = None;
         let mut surface_normal = None;
+        let mut ricochet_surface = false;
         for (entity, cover_transform, cover) in &covers {
             if let Some(t) = segment_cover_t(start, end, cover_transform.translation, cover) {
                 if t < nearest {
@@ -202,6 +217,7 @@ pub fn resolve_hits(
                         cover_transform.translation,
                         cover,
                     ));
+                    ricochet_surface = true;
                 }
             }
         }
@@ -211,6 +227,7 @@ pub fn resolve_hits(
                     nearest = t;
                     target = Some(entity);
                     surface_normal = Some(boulder_surface_normal(start.lerp(end, t), boulder));
+                    ricochet_surface = true;
                 }
             }
         }
@@ -232,7 +249,15 @@ pub fn resolve_hits(
                 if t < nearest {
                     nearest = t;
                     target = Some(entity);
-                    surface_normal = None;
+                    let at = start.lerp(end, t);
+                    let outward = Vec3::new(
+                        at.x - body_transform.translation.x,
+                        0.0,
+                        at.z - body_transform.translation.z,
+                    )
+                    .normalize_or(-bullet.direction);
+                    surface_normal = Some(outward);
+                    ricochet_surface = false;
                 }
             }
         }
@@ -240,10 +265,23 @@ pub fn resolve_hits(
             continue;
         };
         let impact = start.lerp(end, nearest.clamp(0.0, 1.0));
-        spawn_impact_flash(&mut commands, impact, bullet.faction, bullet.material);
+        let outward = surface_normal
+            .unwrap_or(-bullet.direction)
+            .normalize_or(-bullet.direction);
+        let presented_impact = impact + outward * (bullet.radius.max(0.08) + 0.06);
+        spawn_impact_effect(
+            &mut commands,
+            &visuals,
+            presented_impact,
+            outward,
+            bullet.direction,
+            bullet.faction,
+            bullet.material,
+            impact_color.map(|color| color.0),
+        );
         if let (Some(normal), Some(mut ricochet)) = (surface_normal, ricochet) {
             let grazing = bullet.direction.dot(normal).abs() <= 30.0_f32.to_radians().sin();
-            if ricochet.0 > 0 && bullet.faction == Faction::Player && grazing {
+            if ricochet_surface && ricochet.0 > 0 && bullet.faction == Faction::Player && grazing {
                 ricochet.0 -= 1;
                 bullet.direction = bullet.direction.reflect(normal).normalize_or_zero();
                 transform.rotation =
@@ -412,8 +450,11 @@ pub fn present_notices(
             Notice::FriendlyStop => {
                 audio::play_game(&mut commands, &sounds.enemy_hit, 0.09, 1.0);
             }
-            Notice::Armor => {
-                audio::play_game(&mut commands, &sounds.armor_hit, 0.24, 1.0);
+            Notice::Armor { penetrated: false } => {
+                audio::play_game(&mut commands, &sounds.armor_hit, 0.26, 1.0);
+            }
+            Notice::Armor { penetrated: true } => {
+                audio::play_game(&mut commands, &sounds.armor_penetrate, 0.25, 1.0);
             }
             Notice::Shield { target, broken } => {
                 if broken {
@@ -502,13 +543,23 @@ fn scatter_death_blast(
     }
 }
 
-fn spawn_impact_flash(commands: &mut Commands, at: Vec3, faction: Faction, material: Material) {
-    let (color, intensity, range) = match (faction, material) {
+fn spawn_impact_effect(
+    commands: &mut Commands,
+    visuals: &Visuals,
+    at: Vec3,
+    outward: Vec3,
+    incoming: Vec3,
+    faction: Faction,
+    material: Material,
+    carried_color: Option<Color>,
+) {
+    let (default_color, intensity, range) = match (faction, material) {
         (Faction::Player, Material::Plasma) => (Color::srgb(0.56, 0.82, 1.0), 520_000.0, 3.3),
         (_, Material::Electricity) => (Color::srgb(1.0, 0.78, 0.24), 420_000.0, 3.0),
         (_, Material::Explosive) => (Color::srgb(1.0, 0.30, 0.06), 700_000.0, 4.0),
         _ => (Color::srgb(1.0, 0.22, 0.07), 180_000.0, 2.2),
     };
+    let color = carried_color.unwrap_or(default_color);
     spawn_combat_flash(
         commands,
         at + Vec3::Y * 0.15,
@@ -517,6 +568,40 @@ fn spawn_impact_flash(commands: &mut Commands, at: Vec3, faction: Faction, mater
         range,
         HIT_FLASH_LIFE,
     );
+    spawn_impact_sparks(commands, visuals, at + Vec3::Y * 0.12, outward, incoming);
+}
+
+fn spawn_impact_sparks(
+    commands: &mut Commands,
+    visuals: &Visuals,
+    at: Vec3,
+    outward: Vec3,
+    incoming: Vec3,
+) {
+    let tangent = Vec3::new(-outward.z, 0.0, outward.x).normalize_or(Vec3::X);
+    let back = (outward - incoming * 0.35).normalize_or(outward);
+    for index in 0..7 {
+        let side = index as f32 - 3.0;
+        let speed = 2.8 + index as f32 * 0.38;
+        let direction =
+            (back * speed + tangent * side * 0.72 + Vec3::Y * (1.8 + index as f32 * 0.24))
+                .normalize_or(back);
+        let lifetime = 0.20 + index as f32 * 0.018;
+        commands.spawn((
+            ImpactSpark {
+                velocity: direction * speed,
+                remaining: lifetime,
+                lifetime,
+            },
+            Mesh3d(visuals.enemy_part_mesh.clone()),
+            MeshMaterial3d(visuals.impact_spark_materials[index % 2].clone()),
+            Transform::from_translation(at)
+                .with_rotation(Quat::from_rotation_y(direction.x.atan2(direction.z)))
+                .with_scale(Vec3::new(0.035, 0.035, 0.14)),
+            GlobalTransform::default(),
+            Visibility::default(),
+        ));
+    }
 }
 
 fn spawn_combat_flash(
@@ -557,6 +642,26 @@ pub fn fade_combat_flashes(
         }
         let fade = (flash.remaining / flash.lifetime).clamp(0.0, 1.0);
         light.intensity = flash.intensity * fade * fade;
+    }
+}
+
+pub fn scatter_impact_sparks(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut sparks: Query<(Entity, &mut Transform, &mut ImpactSpark)>,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut transform, mut spark) in &mut sparks {
+        spark.remaining -= dt;
+        if spark.remaining <= 0.0 {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        spark.velocity.y -= 12.0 * dt;
+        transform.translation += spark.velocity * dt;
+        let fade = (spark.remaining / spark.lifetime).clamp(0.0, 1.0);
+        transform.scale *= 0.88_f32.powf(dt * 60.0);
+        transform.scale.y = transform.scale.y.max(0.012 * fade);
     }
 }
 
@@ -862,6 +967,24 @@ mod tests {
         assert_eq!(app.world().get::<Health>(player).unwrap().0, 900);
         assert_eq!(app.world().get::<HitCooldown>(player).unwrap().0, HIT_GRACE);
         assert_eq!(app.world().resource::<Session>().phase, Phase::Playing);
+        let flash_z = app
+            .world_mut()
+            .query_filtered::<&Transform, With<CombatFlash>>()
+            .single(app.world())
+            .unwrap()
+            .translation
+            .z;
+        assert!(
+            flash_z < -0.85,
+            "impact presentation stayed inside at {flash_z}"
+        );
+        assert_eq!(
+            app.world_mut()
+                .query::<&ImpactSpark>()
+                .iter(app.world())
+                .count(),
+            7
+        );
     }
 
     #[test]

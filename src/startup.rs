@@ -1,9 +1,10 @@
 //! Builds the first scene and restarts it after death. Frame order lives in `main`.
 
+use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 
 use crate::audio;
-use crate::combat::{CombatFlash, PointOrb, Projectile, WreckBurst};
+use crate::combat::{CombatFlash, ImpactSpark, PointOrb, Projectile, WreckBurst};
 use crate::enemy::{Cover, EncounterDirector, Enemy, Grenadier, VolleyPiece, ZapBot};
 use crate::player::animation::CharacterAsset;
 use crate::player::{self, PLAYER_Y, Player};
@@ -47,6 +48,7 @@ pub fn setup(
 
     commands.spawn((
         Camera3d::default(),
+        Bloom::NATURAL,
         crate::world::camera::pose_for_ground(0.0, 0.0),
         FollowCamera,
         crate::world::camera::CameraRig::default(),
@@ -74,7 +76,7 @@ pub fn restart(
     volleys: Query<Entity, With<VolleyPiece>>,
     bullets: Query<Entity, With<Projectile>>,
     orbs: Query<Entity, With<PointOrb>>,
-    effects: Query<Entity, Or<(With<WreckBurst>, With<CombatFlash>)>>,
+    effects: Query<Entity, Or<(With<WreckBurst>, With<CombatFlash>, With<ImpactSpark>)>>,
     covers: Query<Entity, With<Cover>>,
     lines: Query<Entity, With<CheckpointLine>>,
     mut cameras: Query<
